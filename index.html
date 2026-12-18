@@ -1,0 +1,429 @@
+
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>공공의 이익 vs 개인의 이익</title>
+
+<style>
+:root{
+  --bg:#eef1f4;
+  --ink:#17233b;
+  --card:#fff;
+  --pub:#0f7a6c;
+  --pri:#c2410c;
+  --mute:#8a94a6;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:system-ui,"Apple SD Gothic Neo",sans-serif;
+  word-break:keep-all;
+}
+main{
+  max-width:520px;
+  margin:auto;
+  padding:28px 16px 48px;
+}
+h1{font-size:28px;line-height:1.3;margin:0 0 8px}
+h2{margin-top:0}
+#names{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:8px;
+  margin:20px 0;
+}
+button{
+  font:inherit;
+  font-weight:700;
+  border:0;
+  border-radius:10px;
+  padding:14px 8px;
+  cursor:pointer;
+  background:var(--card);
+  color:var(--ink);
+}
+button:disabled{
+  background:#d5dae2;
+  color:var(--mute);
+  cursor:default;
+}
+.dark{
+  background:var(--ink);
+  color:#fff;
+  width:100%;
+}
+.pub{background:var(--pub);color:#fff}
+.pri{background:var(--pri);color:#fff}
+.admin{
+  background:#fff;
+  color:var(--ink);
+  width:100%;
+  border:1px solid #dce1e8;
+}
+dialog{
+  border:0;
+  border-radius:16px;
+  padding:22px;
+  width:min(360px,92vw);
+  color:var(--ink);
+  max-height:85vh;
+  overflow-y:auto;
+}
+dialog::backdrop{background:rgba(23,35,59,.6)}
+dialog button{width:100%;margin-top:8px}
+.plain{background:var(--bg)}
+input{
+  font:inherit;
+  width:100%;
+  padding:12px;
+  border:2px solid #d5dae2;
+  border-radius:10px;
+  margin:6px 0;
+}
+input:focus{outline:2px solid #0f7a6c}
+.score{
+  display:flex;
+  justify-content:space-between;
+  gap:8px;
+  font-size:18px;
+  margin:12px 0;
+}
+.score b{display:block;font-size:40px}
+.section{
+  background:#f3f5f8;
+  border-radius:12px;
+  padding:14px;
+  margin:14px 0;
+}
+.section h3{margin:0 0 10px;font-size:16px}
+.small{
+  font-size:13px;
+  color:var(--mute);
+}
+#adminStatus,#out{
+  margin-top:12px;
+  line-height:1.6;
+  font-size:14px;
+}
+</style>
+</head>
+
+<body>
+<main>
+  <h1>공공의 이익<br>vs 개인의 이익</h1>
+  <p>본인 이름을 누르고 하나를 고르세요.<br>한 번 고르면 바꿀 수 없어요.</p>
+
+  <p id="count" role="status">불러오는 중…</p>
+  <div id="names"></div>
+
+  <button class="dark" id="open">관리자 메뉴</button>
+</main>
+
+<!-- 투표 창 -->
+<dialog id="vote">
+  <h2 id="who"></h2>
+
+  <div id="choose">
+    <button class="pub" data-c="public">공공의 이익</button>
+    <button class="pri" data-c="private">개인의 이익</button>
+  </div>
+
+  <div id="confirm" hidden>
+    <p id="ask"></p>
+    <button class="dark" id="yes">이대로 투표하기</button>
+  </div>
+
+  <button class="plain" id="cancel">닫기</button>
+</dialog>
+
+<!-- 관리자 창 -->
+<dialog id="result">
+  <h2>관리자 메뉴</h2>
+
+  <div class="section">
+    <h3>관리자 인증</h3>
+    <input id="pw" type="password"
+      inputmode="numeric" placeholder="관리자 비밀번호">
+    <button class="dark" id="login">로그인</button>
+    <p id="adminStatus" role="status"></p>
+  </div>
+
+  <div id="adminArea" hidden>
+
+    <div class="section">
+      <h3>참가자 추가</h3>
+      <p class="small">새로운 참가자의 이름을 입력하세요.</p>
+
+      <input id="newName" type="text"
+        maxlength="30" placeholder="참가자 이름">
+
+      <button class="dark" id="add">+ 참가자 추가</button>
+      <p id="addStatus" role="status"></p>
+    </div>
+
+    <div class="section">
+      <h3>투표 결과</h3>
+      <button class="dark" id="check">결과 확인</button>
+      <div id="out" role="status"></div>
+    </div>
+
+  </div>
+
+  <button class="plain" id="close">닫기</button>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+
+<script>
+// Supabase 설정
+const SUPABASE_URL = "https://sdbxbxjieesgkzxdtcle.supabase.co";
+const SUPABASE_KEY = "sb_publishable_G35DyRfaeQJW4rkHkDeGoA_7dW3o9aX";
+
+const $ = id => document.getElementById(id);
+
+let db, name, choice;
+let adminPassword = "";
+
+const label = {
+  public: "공공의 이익",
+  private: "개인의 이익"
+};
+
+// 투표자 명단 불러오기
+async function load(){
+  const {data,error} = await db.rpc("get_status");
+
+  if(error){
+    $("count").textContent =
+      "불러오지 못했어요. 새로고침해 주세요.";
+    return;
+  }
+
+  const done = data.filter(v=>v.voted).length;
+
+  $("count").textContent =
+    `${data.length}명 중 ${done}명 투표 완료`;
+
+  $("names").replaceChildren(...data.map(v=>{
+    const b = document.createElement("button");
+
+    b.textContent = v.voted ? v.name+" ✓" : v.name;
+    b.disabled = v.voted;
+
+    b.onclick = ()=>{
+      name = v.name;
+      $("who").textContent = name+" 님";
+      $("choose").hidden = false;
+      $("confirm").hidden = true;
+      $("vote").showModal();
+    };
+
+    return b;
+  }));
+}
+
+// 투표 선택
+document.querySelectorAll("[data-c]").forEach(b=>{
+  b.onclick = ()=>{
+    choice = b.dataset.c;
+
+    $("ask").textContent =
+      `${name} 본인이 맞나요? '${label[choice]}'을 고르면 다시 바꿀 수 없어요.`;
+
+    $("choose").hidden = true;
+    $("confirm").hidden = false;
+  };
+});
+
+// 투표 저장
+$("yes").onclick = async ()=>{
+  $("yes").disabled = true;
+
+  const {data,error} = await db.rpc("cast_vote",{
+    p_name:name,
+    p_choice:choice
+  });
+
+  $("yes").disabled = false;
+  $("vote").close();
+
+  if(error) alert("저장하지 못했어요. 다시 시도해 주세요.");
+  else if(!data) alert("이미 투표한 이름이에요.");
+  else alert("투표가 완료되었습니다!");
+
+  load();
+};
+
+$("cancel").onclick = ()=>$("vote").close();
+
+// 관리자 메뉴 열기
+$("open").onclick = ()=>{
+  $("pw").value = "";
+  $("adminStatus").textContent = "";
+  $("adminArea").hidden = true;
+  $("result").showModal();
+};
+
+// 관리자 로그인
+$("login").onclick = async ()=>{
+  const pw = $("pw").value;
+
+  if(!pw){
+    $("adminStatus").textContent = "비밀번호를 입력해 주세요.";
+    return;
+  }
+
+  $("login").disabled = true;
+
+  // 비밀번호 확인은 결과 조회 함수로 검증
+  const {data,error} = await db.rpc("get_results",{
+    p_password:pw
+  });
+
+  $("login").disabled = false;
+
+  if(error || data.status==="wrong"){
+    $("adminStatus").textContent = "비밀번호가 틀렸어요.";
+    $("adminArea").hidden = true;
+    adminPassword = "";
+    return;
+  }
+
+  adminPassword = pw;
+  $("adminStatus").textContent = "관리자 인증 완료!";
+  $("adminArea").hidden = false;
+};
+
+// 참가자 추가
+$("add").onclick = async ()=>{
+  const newName = $("newName").value.trim();
+
+  if(!newName){
+    $("addStatus").textContent = "이름을 입력해 주세요.";
+    return;
+  }
+
+  $("add").disabled = true;
+  $("addStatus").textContent = "등록 중…";
+
+  const {data,error} = await db.rpc("add_voter",{
+    p_name:newName,
+    p_password:adminPassword
+  });
+
+  $("add").disabled = false;
+
+  if(error){
+    $("addStatus").textContent =
+      "등록에 실패했어요. 다시 시도해 주세요.";
+    return;
+  }
+
+  if(data.status==="wrong"){
+    $("addStatus").textContent =
+      "관리자 인증이 만료되었어요. 다시 로그인해 주세요.";
+    $("adminArea").hidden = true;
+    adminPassword = "";
+    return;
+  }
+
+  if(data.status==="exists"){
+    $("addStatus").textContent =
+      "이미 등록된 이름이에요.";
+    return;
+  }
+
+  if(data.status==="empty"){
+    $("addStatus").textContent =
+      "이름을 입력해 주세요.";
+    return;
+  }
+
+  if(data.status==="success"){
+    $("addStatus").textContent =
+      `✓ ${newName} 참가자가 추가되었어요!`;
+
+    $("newName").value = "";
+
+    await load();
+  }
+};
+
+// 결과 확인
+$("check").onclick = async ()=>{
+  $("out").textContent = "확인 중…";
+
+  const {data,error} = await db.rpc("get_results",{
+    p_password:adminPassword
+  });
+
+  if(error){
+    $("out").textContent = "확인하지 못했어요.";
+    return;
+  }
+
+  if(data.status==="wrong"){
+    $("out").textContent = "비밀번호가 틀렸어요.";
+    return;
+  }
+
+  if(data.status==="waiting"){
+    $("out").textContent =
+      `아직 ${data.left}명이 투표하지 않았어요.`;
+    return;
+  }
+
+  const a = data.public;
+  const b = data.private;
+
+  const win = a===b
+    ? "동점이에요"
+    : `${a>b?label.public:label.private} 승리!`;
+
+  const score = document.createElement("div");
+  score.className = "score";
+
+  const first = document.createElement("span");
+  const second = document.createElement("span");
+
+  first.textContent = label.public;
+  second.textContent = label.private;
+
+  const num1 = document.createElement("b");
+  const num2 = document.createElement("b");
+
+  num1.textContent = a;
+  num2.textContent = b;
+
+  first.appendChild(num1);
+  second.appendChild(num2);
+  score.append(first,second);
+
+  const heading = document.createElement("h2");
+  heading.textContent = win;
+
+  $("out").replaceChildren(score,heading);
+};
+
+$("close").onclick = ()=>{
+  $("result").close();
+  adminPassword = "";
+  $("adminArea").hidden = true;
+};
+
+// Supabase 연결
+if(SUPABASE_URL.startsWith("http")){
+  db = supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+  load();
+  setInterval(load,5000);
+}else{
+  $("count").textContent =
+    "Supabase 설정이 아직 입력되지 않았어요.";
+}
+</script>
+</body>
+</html>
